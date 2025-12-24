@@ -1,0 +1,23 @@
+## 方案1：用 Graph Transformer 替换现有 GAT（支持边特征）
+核心想法：把 `GATConv` 换成 `TransformerConv`/`GATv2Conv`，并让边特征参与注意力，显著增强对“方向、长度、道路等级变化”等几何与语义信息的建模能力。
+
+- 改哪些文件
+  - osm_loader.py：构造 edge_attr（例如方向差Δθ、长度比、是否同一way、道路等级差、u-turn标记等），与 `edge_index` 同步返回。
+  - GAT_pyG.py：将 `GATConv` 替换为 `TransformerConv` 或 `GATv2Conv`（后者不需要 edge_attr；前者建议用）。
+  - moco_multi.py：编码器调用签名从 `(x, edge_index)` 改为 `(x, edge_index, edge_attr)`。
+  - SARN.py：传入 `edge_attr`，子图采样时同步裁剪 edge_attr。
+
+- 实施步骤
+  1) 在 `OSMLoader.load_data()` 中为 `adj_segments_graph` 的边构造 DataFrame/ndarray 的 edge_attr（按边顺序与 `EdgeIndex.edges` 对齐）。
+  2) `EdgeIndex.sub_edge_index(sub_idx)` 返回子图的 `sub_edge_index` 同时返回 `sub_edge_attr`。
+  3) GAT_pyG.py 定义 `GraphTransformer`，层用 `TransformerConv(in_channels, out_channels, edge_dim=EdgeFeatDim)`；保留 dropout/elu。
+  4) `MoCo.encoder_q/k` 用新模块；`forward` 调用含 `edge_attr` 的接口。
+  5) `graph_aug_edgeindex` 断边时同步删除相应的 `edge_attr` 行。
+
+- 预期收益
+  - 利用边属性做注意力加权，表达更强，尤其对“路段方向/长度”的敏感性更好。
+  - 替换成本集中在数据管线与调用签名，整体可控。
+
+- 风险/注意
+  - edge_attr 维度与归一化要谨慎，避免分布极端（建议标准化或分桶+embedding）。
+  - 子图采样必须同步裁剪 edge_attr，避免错位。

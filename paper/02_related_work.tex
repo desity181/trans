@@ -1,0 +1,17 @@
+\section{Related Work}
+\label{sec:related_work}
+
+\paragraph{Road network embedding.}
+Early graph embedding methods such as DeepWalk, node2vec, and LINE learn node embeddings by preserving random-walk co-occurrence or pairwise proximity. Graph neural networks (GNNs) such as GCN and GAT further improve representation learning by neighborhood aggregation. For road networks, prior work exploits topology, geometry, and sometimes additional attributes to learn road segment representations for downstream prediction. Spatial structure-aware approaches model relative direction, length, and other geometric relations between connected road segments.
+
+\paragraph{Trajectory-aware learning.}
+Mobility trajectories provide rich supervision signals. Map-matched trajectories can reveal road usage patterns and enable tasks such as trajectory similarity search and flow prediction. Many approaches learn representations of trajectories and/or road segments by leveraging co-traversal signals; however, they often compress temporal behavior into static statistics and do not explicitly inject time-varying flow correlations into road graph representation learning.
+
+\paragraph{Self-supervised and contrastive learning on graphs.}
+Self-supervised learning has become a powerful paradigm for representation learning without manual labels. Contrastive methods maximize agreement between different augmented views of the same sample while contrasting against negatives. Momentum contrast maintains a queue of negatives to stabilize training. Recent graph contrastive learning methods adapt these ideas to graphs by designing graph augmentations and contrastive objectives. TSARN follows this line but is tailored to road networks with explicit time-dependent similarity bias and auxiliary reconstruction tasks.
+
+\paragraph{Temporal graph representation learning.}
+Temporal graphs and dynamic GNNs model time-evolving interactions. In transportation, temporal signals are crucial but road topology is mostly static while traffic behavior varies over time. TSARN explicitly separates static structure from time-dependent traffic statistics, using time bins to condition edge attributes and similarity bias.
+
+\paragraph{Summary.}
+Different from prior static road network embedding methods, TSARN integrates time-varying traffic behavior into edge-aware encoding via an explicit $A_s(t)$ bias and trains with contrastive learning plus multi-task self-supervision.

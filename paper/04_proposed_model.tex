@@ -1,0 +1,144 @@
+% Section 4: Proposed Model (TSARN)
+% This file is meant to be included in your main LaTeX manuscript.
+
+\section{Proposed Model}
+\label{sec:method}
+
+This section presents \textbf{TSARN}, a \emph{T}ime-aware extension of SARN for road segment representation learning. TSARN jointly captures (i) spatial/topological structure of road networks, (ii) road semantics, and (iii) time-varying traffic behavior extracted from map-matched trajectories. Unlike prior methods that treat the road network as a static graph, TSARN explicitly models three types of relational signals---\emph{geographic similarity}, \emph{semantic similarity}, and \emph{temporal flow correlation}---and unifies them as a time-dependent similarity term $A_s(t)$ to guide a time-aware, edge-aware graph encoder and a contrastive learning objective.
+
+Figure~\ref{fig:tsarn_overview} illustrates the overall framework.
+
+\subsection{Problem Definition}
+\label{sec:problem_definition}
+
+Let a road network be a directed graph $G=(V,E)$, where each node $v\in V$ corresponds to a road \emph{segment} and each directed edge $(i,j)\in E$ indicates topological reachability from segment $S_i$ to $S_j$.
+
+Given a set of map-matched trajectories, we discretize time into a finite set of bins $\mathcal{T}$ (e.g., hourly bins or peak/off-peak bins). For each directed edge $(i,j)$ and each time bin $t\in\mathcal{T}$, we extract traffic statistics such as average speed, visit frequency, and congestion level.
+
+Our goal is to learn a mapping
+\begin{equation}
+    f_{\theta}: V \rightarrow \mathbb{R}^{d},
+\end{equation}
+which embeds every road segment into a $d$-dimensional space while preserving:
+\begin{enumerate}
+    \item \textbf{Geometric structure} (e.g., direction change, length ratio, spatial angle);
+    \item \textbf{Road semantics} (e.g., road class, one-way flag, lane count, whether belonging to the same way);
+    \item \textbf{Temporal traffic behavior} (e.g., speed/flow/congestion patterns across time bins);
+    \item \textbf{Topological dependency} induced by the directed road graph.
+\end{enumerate}
+The learned embeddings are optimized in a contrastive learning framework and then used for downstream tasks.
+
+\subsection{Spatio-temporal Edge Attributes and Similarity $A_s(t)$}
+\label{sec:edge_attr_as}
+
+TSARN builds rich edge attributes by combining geometry, semantics, and time-dependent traffic statistics derived from map-matched trajectories.
+
+\subsubsection{Spatio-temporal Edge Attributes}
+\label{sec:edge_attributes}
+
+For each directed edge $(i,j)$, we construct an attribute vector
+\begin{equation}
+\small
+    \mathbf{e}_{ij}(t) = [\Delta\theta_{ij},\; \mathrm{len\_ratio}_{ij},\; \mathrm{cls}_i,\; \mathrm{cls}_j,\; \mathrm{lanes}_i,\; \mathrm{lanes}_j,\; \mathrm{oneway}_i,\; \mathrm{oneway}_j,\; \mathrm{sameway}_{ij},\; \mathrm{speed\_bin}_{ij}(t),\; \mathrm{visit\_bin}_{ij}(t),\; \mathrm{cong\_bin}_{ij}(t)],
+\end{equation}
+where $\Delta\theta_{ij}$ and $\mathrm{len\_ratio}_{ij}$ describe geometric compatibility between consecutive segments, $(\mathrm{cls},\mathrm{lanes},\mathrm{oneway})$ are semantic properties, $\mathrm{sameway}$ indicates whether two segments belong to the same OSM way, and the last three terms are discretized traffic statistics for time bin $t$.
+
+In practice, $\mathrm{speed\_bin}(t)$, $\mathrm{visit\_bin}(t)$, and $\mathrm{cong\_bin}(t)$ are precomputed from map-matched trajectories as edge temporal statistics (see the project pipeline that produces \texttt{\_edge\_temporal\_stats.pickle}).
+
+\subsubsection{Time-dependent Similarity $A_s(t)$}
+\label{sec:as_matrix}
+
+We further introduce a time-dependent similarity term $A_s(t)$ to inject multi-view relational cues into message passing. Concretely, for each directed edge $e=(i,j)$ we define a scalar bias value
+\begin{equation}
+    A_s(e,t) = \alpha\,A_g(e) + \beta\,A_{sem}(e) + \gamma\,A_f(e,t),
+\end{equation}
+where $A_g(e)$ is geographic similarity, $A_{sem}(e)$ is semantic similarity, and $A_f(e,t)$ encodes time-varying flow correlation based on traffic statistics at time bin $t$. $(\alpha,\beta,\gamma)$ are nonnegative weights.
+
+To ensure numerical stability, we normalize (or clip) $A_s(e,t)$ into $[0,1]$ before it is used.
+
+\paragraph{Implementation note.}
+In our codebase, $A_s(t)$ is stored aligned with the directed edge list and loaded from \texttt{\_as\_matrix.pickle}. During training, a time bin $t$ is sampled per mini-batch, and the corresponding $A_s(\cdot,t)$ is used as an additive edge bias for attention/message passing.
+
+\subsection{Time-aware Edge-aware Graph Encoder}
+\label{sec:encoder}
+
+TSARN adopts an edge-aware encoder that integrates node (segment) features and spatio-temporal edge attributes, while using $A_s(t)$ as an explicit inductive bias.
+
+Let $\mathbf{x}_i$ be the input feature of segment $i$ (e.g., discretized/embedded road attributes). For a given time bin $t$, the encoder computes a representation $\mathbf{h}_i^{(\ell)}$ at layer $\ell$ by aggregating messages from outgoing/incoming neighbors via edge-aware attention:
+\begin{equation}
+    \mathbf{h}_i^{(\ell+1)} = \mathrm{FFN}\Big(\mathbf{h}_i^{(\ell)} + \sum_{j\in\mathcal{N}(i)} \underbrace{\pi_{ij}(t)}_{\text{time-aware attention}}\; \mathbf{W}_v\,\mathbf{h}_j^{(\ell)}\Big),
+\end{equation}
+where $\pi_{ij}(t)$ depends on (i) node states, (ii) edge attribute $\mathbf{e}_{ij}(t)$, and (iii) an additive bias derived from $A_s((i,j),t)$.
+
+\subsubsection{Edge Attribute Encoding}
+\label{sec:edge_encoding}
+
+We encode categorical road attributes via embeddings and concatenate them with continuous geometry/traffic signals to form $\mathbf{e}_{ij}(t)$. This edge representation is used to condition attention scores and/or message transformations.
+
+\subsubsection{Time-aware Attention with $A_s(t)$ Bias}
+\label{sec:time_aware_attention}
+
+For each edge $(i,j)$, the attention logit includes a similarity bias term:
+\begin{equation}
+    s_{ij}(t) = \mathrm{Attn}\big(\mathbf{h}_i,\mathbf{h}_j,\mathbf{e}_{ij}(t)\big) + \lambda\,A_s((i,j),t),
+\end{equation}
+where $\lambda$ is a scaling coefficient. The normalized attention weight is
+\begin{equation}
+    \pi_{ij}(t) = \mathrm{softmax}_{j\in\mathcal{N}(i)}\big(s_{ij}(t)\big).
+\end{equation}
+This design biases information propagation toward edges that are similar geographically/semantically and temporally correlated at time $t$.
+
+\subsubsection{Residual and Feed-forward Blocks}
+\label{sec:residual_ffn}
+
+We employ residual connections and position-wise feed-forward networks (FFN) to improve optimization stability and representation capacity.
+
+\subsection{Time-aware Contrastive Learning}
+\label{sec:contrastive}
+
+TSARN is trained with a contrastive objective to learn discriminative embeddings without manual labels.
+
+\paragraph{Graph augmentations.}
+For each epoch, we sample two stochastic views of the road network by perturbing the edge set (e.g., edge dropout biased by edge importance). Given the two views, the encoder produces two embeddings for each segment, which form positive pairs.
+
+\paragraph{Momentum contrast with multi-queue negatives.}
+We adopt a momentum-contrast style training paradigm. A query encoder and a momentum-updated key encoder are used to compute representations; negatives are maintained in queues. To encourage locality-aware discrimination, negatives can be organized by spatial cells (multi-queue), mixing local and global negatives with a weighted loss.
+
+Let $\mathbf{q}_i$ be the query embedding of segment $i$ in view 1, and $\mathbf{k}_i$ be the key embedding in view 2. The InfoNCE objective is
+\begin{equation}
+    \mathcal{L}_{\mathrm{con}}(t) = -\sum_i \log \frac{\exp(\mathrm{sim}(\mathbf{q}_i,\mathbf{k}_i)/\tau)}{\exp(\mathrm{sim}(\mathbf{q}_i,\mathbf{k}_i)/\tau) + \sum_{\mathbf{k}^-\in\mathcal{Q}} \exp(\mathrm{sim}(\mathbf{q}_i,\mathbf{k}^-)/\tau)},
+\end{equation}
+where $\mathrm{sim}(\cdot,\cdot)$ is cosine similarity, $\tau$ is the temperature, and $\mathcal{Q}$ is the negative queue.
+
+\subsubsection{Time Labels and Temporal Negatives}
+\label{sec:temporal_negatives}
+
+To improve cross-time generalization, TSARN associates each mini-batch with a sampled time bin $t$. Negatives can include samples from different time bins, encouraging the encoder to distinguish temporally inconsistent patterns while remaining robust to minor temporal fluctuations.
+
+\subsection{Multi-task Self-supervision}
+\label{sec:multitask}
+
+Beyond contrastive learning, TSARN employs auxiliary self-supervised tasks to inject semantic and behavioral priors.
+
+\subsubsection{Semantic Reconstruction}
+\label{sec:semantic_recon}
+
+We reconstruct key road semantics from embeddings, including road class, lane count, one-way flag, and radian/direction-related attributes. Given an embedding $\mathbf{z}_i$, a lightweight prediction head outputs semantic targets. The semantic loss is
+\begin{equation}
+    \mathcal{L}_{\mathrm{sem}} = \mathcal{L}_{\mathrm{CE}}(\widehat{\mathrm{cls}}_i,\mathrm{cls}_i) + \mathcal{L}_{\mathrm{MSE}}(\widehat{\mathrm{lanes}}_i,\mathrm{lanes}_i) + \mathcal{L}_{\mathrm{BCE}}(\widehat{\mathrm{oneway}}_i,\mathrm{oneway}_i) + \mathcal{L}_{\mathrm{SmoothL1}}(\widehat{\mathrm{rad}}_i,\mathrm{rad}_i).
+\end{equation}
+
+\subsubsection{Flow Reconstruction}
+\label{sec:flow_recon}
+
+We also reconstruct aggregated traffic behavior derived from edge temporal statistics (e.g., average speed, visit count, congestion). A regression head predicts these targets from segment embeddings. The flow loss is
+\begin{equation}
+    \mathcal{L}_{\mathrm{flow}} = \mathcal{L}_{\mathrm{MSE}}(\widehat{\mathrm{speed}}_i,\mathrm{speed}_i) + \mathcal{L}_{\mathrm{MSE}}(\widehat{\mathrm{visit}}_i,\mathrm{visit}_i) + \mathcal{L}_{\mathrm{MSE}}(\widehat{\mathrm{cong}}_i,\mathrm{cong}_i).
+\end{equation}
+
+\paragraph{Overall objective.}
+The final training objective combines contrastive learning and auxiliary reconstruction losses:
+\begin{equation}
+    \mathcal{L} = \mathcal{L}_{\mathrm{con}} + \lambda_{\mathrm{sem}}\,\mathcal{L}_{\mathrm{sem}} + \lambda_{\mathrm{flow}}\,\mathcal{L}_{\mathrm{flow}},
+\end{equation}
+where $\lambda_{\mathrm{sem}}$ and $\lambda_{\mathrm{flow}}$ are weighting hyperparameters.

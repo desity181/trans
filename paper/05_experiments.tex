@@ -1,0 +1,128 @@
+\section{Experiments}
+\label{sec:experiments}
+
+This section describes the experimental setup, baselines, evaluation metrics, and results. \textbf{Note:} Numerical results and exact baseline settings can be filled after running the provided training scripts; we leave placeholders (\texttt{TODO}) where appropriate.
+
+\subsection{Datasets}
+\label{sec:datasets}
+
+We use real-world road network and trajectory datasets supported by the codebase. In particular, the San Francisco dataset (\texttt{SF}) contains an OSM-derived road network and map-matched taxi trajectories.
+
+\paragraph{Road network.}
+The road network is extracted from OSM into nodes, segments, ways, and adjacency relations.
+
+\paragraph{Trajectory data.}
+Trajectories are preprocessed and map-matched to yield sequences of segment IDs. For trajectory similarity, the implementation constructs a dataset of (up to) 10,000 legal map-matched trajectories and splits them into train/validation/test with an 8:1:1 ratio.
+
+\subsection{Implementation Details}
+\label{sec:impl_details}
+
+We implement TSARN in PyTorch. Unless otherwise stated, hyperparameters follow the default configuration in the project:
+\begin{itemize}
+    \item Embedding dimension $d=128$, projection output dimension $32$.
+    \item Time binning: \texttt{hour4} (4 coarse bins).
+    \item Momentum contrast queue: total size 1000; multi-queue organized by spatial cells.
+    \item Similarity weights: $(\alpha,\beta,\gamma)=(0.4,0.3,0.3)$; contrastive temperature $\tau=0.05$.
+    \item Training epochs: 200 for self-supervised pretraining; downstream epochs follow task-specific settings.
+\end{itemize}
+
+\subsection{Baselines}
+\label{sec:baselines}
+
+We compare TSARN with representative baselines:
+\begin{itemize}
+    \item \textbf{Random / One-hot}: simple non-learned representations.
+    \item \textbf{DeepWalk / node2vec / LINE}: classic graph embedding methods.
+    \item \textbf{GCN / GAT}: message passing baselines using topology and basic attributes.
+    \item \textbf{SARN (static)}: spatial structure-aware contrastive learning without explicit time-dependent similarity bias (ablation).
+\end{itemize}
+
+\subsection{Evaluation Metrics}
+\label{sec:metrics}
+
+\paragraph{Road property prediction.}
+We report macro-F1 and AUC (as implemented) on the test split.
+
+\paragraph{Trajectory similarity.}
+We report MSE loss, MAE, MRE, and hitting ratios (HR@5, HR@20, HR@20-in-5) based on top-$k$ nearest neighbor overlaps.
+
+\paragraph{Shortest-path distance.}
+We report MAE and MRE on sampled segment pairs.
+
+\subsection{Main Results}
+\label{sec:main_results}
+
+\paragraph{Road property prediction.}
+Table~\ref{tab:classify_main} summarizes results.
+
+\begin{table}[t]
+\centering
+\caption{Road property prediction (macro-F1 / AUC). \textbf{TODO}: fill numbers after running experiments.}
+\label{tab:classify_main}
+\begin{tabular}{lcc}
+\toprule
+Method & F1 $\uparrow$ & AUC $\uparrow$ \\
+\midrule
+DeepWalk & TODO & TODO \\
+node2vec & TODO & TODO \\
+GAT & TODO & TODO \\
+SARN (static) & TODO & TODO \\
+\textbf{TSARN (ours)} & \textbf{TODO} & \textbf{TODO} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Trajectory similarity.}
+Table~\ref{tab:trajsimi_main} summarizes trajectory similarity results.
+
+\begin{table}[t]
+\centering
+\caption{Trajectory similarity prediction. \textbf{TODO}: fill numbers after running experiments.}
+\label{tab:trajsimi_main}
+\begin{tabular}{lccccc}
+\toprule
+Method & MSE $\downarrow$ & MAE $\downarrow$ & MRE $\downarrow$ & HR@5 $\uparrow$ & HR@20 $\uparrow$ \\
+\midrule
+DeepWalk & TODO & TODO & TODO & TODO & TODO \\
+GAT & TODO & TODO & TODO & TODO & TODO \\
+SARN (static) & TODO & TODO & TODO & TODO & TODO \\
+\textbf{TSARN (ours)} & \textbf{TODO} & \textbf{TODO} & \textbf{TODO} & \textbf{TODO} & \textbf{TODO} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Shortest-path distance.}
+Table~\ref{tab:spd_main} summarizes shortest-path distance prediction.
+
+\begin{table}[t]
+\centering
+\caption{Shortest-path distance prediction. \textbf{TODO}: fill numbers after running experiments.}
+\label{tab:spd_main}
+\begin{tabular}{lcc}
+\toprule
+Method & MAE $\downarrow$ & MRE $\downarrow$ \\
+\midrule
+DeepWalk & TODO & TODO \\
+GAT & TODO & TODO \\
+SARN (static) & TODO & TODO \\
+\textbf{TSARN (ours)} & \textbf{TODO} & \textbf{TODO} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Ablation Studies}
+\label{sec:ablation}
+
+We examine the contribution of key components:
+\begin{itemize}
+    \item \textbf{w/o $A_s(t)$}: remove similarity bias from the encoder.
+    \item \textbf{w/o temporal flow term}: set $\gamma=0$.
+    \item \textbf{w/o auxiliary losses}: remove semantic/flow reconstruction.
+\end{itemize}
+
+\textbf{TODO}: Add an ablation table and discuss trends.
+
+\subsection{Efficiency and Practical Notes}
+\label{sec:efficiency}
+
+Constructing $A_s(t)$ and temporal edge statistics is an offline preprocessing step. During training, TSARN samples one time bin per mini-batch and uses the corresponding similarity bias and/or temporal edge attributes, resulting in moderate overhead compared to static encoders.

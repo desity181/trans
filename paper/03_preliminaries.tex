@@ -1,0 +1,34 @@
+\section{Preliminaries and Data Construction}
+\label{sec:preliminaries}
+
+This section introduces the data representation used by TSARN and summarizes the practical preprocessing pipeline.
+
+\subsection{Road Network and Segment Graph}
+\label{sec:segment_graph}
+
+We represent a road network as a directed segment graph $G=(V,E)$ where each node corresponds to a road segment. A directed edge $(i,j)\in E$ indicates that segment $S_j$ is reachable from segment $S_i$ following traffic rules. In implementation, we construct $E$ from adjacent segments extracted from OpenStreetMap (OSM) data.
+
+\subsection{Map-matched Trajectories and Time Binning}
+\label{sec:map_matched_traj}
+
+Let $\mathcal{D}$ be a set of GPS trajectories that are map-matched onto road segments, producing a sequence of segment IDs and timestamps per trajectory. We discretize time into $|\mathcal{T}|$ bins (e.g., \texttt{hour4} produces 4 coarse bins) and associate each traversal event with a time bin $t\in\mathcal{T}$.
+
+\subsection{Temporal Edge Statistics}
+\label{sec:temporal_edge_stats}
+
+From map-matched trajectories, we compute time-dependent edge statistics for each directed edge $(i,j)$, including average speed, visit count, and congestion score. These statistics are discretized/normalized into bins and stored for efficient loading during training. In our implementation, the statistics are persisted as a pickle file (e.g., \texttt{\_edge\_temporal\_stats.pickle}).
+
+\subsection{Time-dependent Similarity Matrix $A_s(t)$}
+\label{sec:pre_as}
+
+Given geometric attributes, semantic attributes, and temporal flow statistics, we construct a time-dependent similarity term $A_s(t)$ aligned with the directed edge list of $G$. This provides an inductive bias that captures multi-view similarity between consecutive road segments under a given time bin.
+
+\subsection{Downstream Tasks}
+\label{sec:downstream_tasks}
+
+We evaluate TSARN embeddings on three downstream tasks implemented in the project:
+\begin{itemize}
+    \item \textbf{Road property prediction (classification):} predict discrete road attributes (e.g., speed limit category) from segment embeddings.
+    \item \textbf{Trajectory similarity prediction (regression/retrieval):} embed trajectories (as sequences of segment embeddings) and predict pairwise similarity; evaluated with MSE/MAE/MRE and top-$k$ hitting ratios.
+    \item \textbf{Shortest-path distance prediction (regression):} predict shortest-path distance between pairs of segments using a regression head on embeddings; evaluated with MAE/MRE.
+\end{itemize}

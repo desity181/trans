@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project version="4">
+  <component name="WebServers">
+    <option name="servers">
+      <webServer id="c6f25bd4-d054-43c7-8485-8def51b12aec" name="sarn_trans">
+        <fileTransfer rootFolder="/home/xyq/sarn_trans" accessType="SFTP" host="root@connect.nmb2.seetacloud.com" port="28046" sshConfigId="eca7f801-ab01-4dbe-b383-7ee10509606c" sshConfig="root@root@connect.nmb2.seetacloud.com:28046 password">
+          <advancedOptions>
+            <advancedOptions dataProtectionLevel="Private" keepAliveTimeout="0" passiveMode="true" shareSSLContext="true" />
+          </advancedOptions>
+        </fileTransfer>
+      </webServer>
+    </option>
+  </component>
+</project>

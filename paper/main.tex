@@ -1,0 +1,41 @@
+% TSARN full paper draft (LaTeX)
+% Compile: pdflatex main.tex; bibtex main; pdflatex main.tex; pdflatex main.tex
+
+\documentclass[11pt]{article}
+
+\usepackage[a4paper,margin=1in]{geometry}
+\usepackage{times}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{url}
+\usepackage{hyperref}
+\usepackage{cleveref}
+\usepackage{xcolor}
+
+\hypersetup{colorlinks=true,linkcolor=blue,citecolor=blue,urlcolor=blue}
+
+\title{TSARN: Time-aware Spatial Structure-Aware Road Network Embedding via Graph Contrastive Learning}
+\author{Author Names Omitted for Review}
+\date{}
+
+\begin{document}
+\maketitle
+
+\input{00_abstract}
+
+\input{01_introduction}
+\input{02_related_work}
+\input{03_preliminaries}
+\input{04_proposed_model}
+\input{05_experiments}
+\input{06_conclusion}
+
+\bibliographystyle{plain}
+\bibliography{refs}
+
+\appendix
+\input{07_appendix}
+
+\end{document}

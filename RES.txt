@@ -1,0 +1,56 @@
+按你的要求我已在代码里落地了这一轮改动：E1 + A1 + A2，并配合 A3 小幅降复杂度来把训练时间拉回。
+
+## 本次修改内容
+
+- 调高对比学习 local loss 权重（E1）
+  - 文件：config.py
+  - 变更：`sarn_moco_loss_local_weight` 从 0.4 提至 0.6（global 权重自动变为 0.4）
+  - 目的：强化局部一致性信号，通常能显著改善 classify/trajsimi 的泛化
+
+- GraphTransformer 增强：预归一化残差 + FFN 残差（A1）与边特征归一/压缩（A2）
+  - GAT_pyG.py
+  - 变更要点：
+    - 每层采用 Pre-LN 残差：Attn 前 LayerNorm，Attn 残差后再加一条 FFN（前馈）残差路径
+      - 结构：h = x + Attn(LN(x))，然后 h = h + FFN(LN(h))
+      - FFN 使用 Linear → GELU → Dropout → Linear → Dropout
+    - 边特征处理：
+      - 对 edge_attr 先 LayerNorm，再通过一个小 MLP（GELU）做重标定
+      - 新增 edge gate（Sigmoid）抑制异常尺度：`edge_attr = edge_attr * sigmoid(W_e(edge_attr))`
+  - 目的：提升训练稳定性、减少过平滑，同时让边特征的尺度更健康，利好 classify/trajsimi
+
+- 降一点模型复杂度（A3）
+  - moco_multi.py
+  - 变更：将 GraphTransformer 的 `nhead` 从 4 降至 2，`dropout` 设为 0.1（层数保持 2）
+  - 目的：显著降低注意力计算量，训练时间可回落，且对性能影响可控
+
+所有修改已做编译/语法检查，未发现错误。
+
+## 影响与预期
+
+- SPD：基本持平或略有提升（GraphTransformer 的结构稳定性增强通常不会伤害最短路任务）
+- classify/trajsimi：预期从负提升转为接近 0 或正增益（取决于数据与超参）
+- 训练时间：因头数减半和稳定性提升，预计回落到原来的 1.2×～1.4×（具体取决于设备与 batch）
+
+## 推荐验证顺序（先小规模 A/B）
+
+- 对比 local loss 权重：0.6（当前） vs 0.7
+- FFN 残差 Dropout：0.1 vs 0.2
+- 头数：2（当前） vs 4（如时间允许）
+
+建议先用短训练（epoch 减半）跑三任务的验证指标，选出 Pareto 组合后再跑完整版。
+
+## 可选的下一步（若你想继续提升）
+
+- 边特征微扰（B1）
+  - 在训练时对 `edge_attr` 连续维加 2%-5% 高斯噪声，平稳提升 classify/trajsimi 泛化，几乎零额外耗时
+- 重要性自适应删边（B2）
+  - 保护主干（centrality 高的边删边概率更低），对 classify/trajsimi 通常有明显帮助
+- 掩码重建（C1）
+  - 对部分节点特征做掩码并重建（离散列用 CE，连续列用 L1/L2），λ≈0.5 起步
+  - 常能把 classify/trajsimi 从小幅正增益再稳步推高
+
+如果你愿意，我可以在下一轮继续把 B1（边权扰动）接进去，开关与强度放到 config，并默认只在训练中启用，几乎不增加训练时间。也可以把 local:global 再往 0.7:0.3 试一组小实验。
+
+需要我现在帮你跑一次短程验证（仅 10-20 个 epoch）来观察三任务曲线吗？如果要，我可以加一个“快速实验”配置开关方便切换。
+
+已进行更改。

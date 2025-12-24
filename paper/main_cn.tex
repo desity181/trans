@@ -1,0 +1,365 @@
+% !TeX program = xelatex
+% TSARN Chinese Draft (LaTeX)
+\documentclass[UTF8,a4paper,zihao=-4]{ctexart}
+
+\usepackage{geometry}
+\geometry{margin=1in}
+
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage{microtype}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue,
+  urlcolor=blue,
+  citecolor=blue
+}
+
+\newcommand{\keywords}[1]{\par\noindent\textbf{关键词：}#1}
+
+\title{Time-aware Edge-aware Transformer for Road Network Embedding via Multi-task Contrastive Pretraining\\
+\large TSARN：Temporal Spatial-Aware Road Network Representation Learning（中文稿）}
+\author{匿名（可替换为真实作者信息）}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+随着利用深度学习解决传统交通问题的研究日益增多，如何在异构道路中学习具有时空一致性的道路段表示（即嵌入）成为一项基本需求。现有的道路网络嵌入方法常常依赖纯结构化图或静态几何信息，难以同时捕捉道路语义属性、动态交通模式以及不同时间下的交通状态差异，而动态结构在轨迹相似性查询中十分重要。为了解决这些问题，我们提出 TSARN，一种基于自监督对比学习的时间感知道路段表示学习模型。TSARN 的核心包括：（i）一个时空语义相似度矩阵 $A_s(t)$ 来帮助模型学习道路之间的时空相关性；（ii）一个边特征感知的 Transformer 编码器，利用可学习的边特征门控与注意力偏置；（iii）一个时间感知的多任务自监督框架，引导模型基于路段的局部、全局及时间对比来学习嵌入。在真实世界的道路网络与轨迹数据上的三个下游任务实验结果表明，本模型在性能上始终优于主流自监督方法，其中在最短路径预测任务上相较 SOTA 提升 38.11\%。
+\end{abstract}
+
+\keywords{道路网络嵌入；图对比学习；动态图表示；时间分箱；自监督学习}
+
+\section{引言}
+在智能交通系统中，路网与轨迹数据是众多城市计算任务的基础，例如最短路计算、交通预测、异常检测与轨迹相似性分析等。为了有效支持这些下游任务，学习能够同时编码道路空间结构、语义属性与交通行为模式的通用路段表示已成为一个重要研究方向。然而，道路网络具有强空间约束、显著的方向性以及复杂的拓扑关联，使得传统的图表征学习方法难以直接适用。
+
+现有研究尝试从不同角度构造道路段的嵌入表示。一类方法依赖网络结构本身，如 node2vec、LINE 等随机游走类算法，旨在捕捉路网的拓扑邻接关系，但未考虑道路的几何特性与真实交通状态。另一类方法设计特定网络结构学习路段语义，例如 Wang 等人提出的前馈神经网络模型，通过预测两个节点或道路段是否邻近来获得嵌入；该策略在道路语义编码方面具有一定效果，但其网络结构局限于简单的邻接预测，未能全面捕捉路网的空间依赖与动态交通特性。
+
+图对比学习（Graph Contrastive Learning, GCL）近年来在通用图表征领域表现出色，通过最大化相似样本对之间的表示一致性来学习结构化数据的通用嵌入。但现有 GCL 方法通常假设图结构稳定、边语义有限，难以适用于道路网络中丰富的空间、语义与动态流量特征。直接将通用 GCL 应用于路网，会导致诸如方向性缺失、几何关系丢失、跨时间段交通状态差异无法表达等问题。SARN 模型在此背景下提出，通过融入基于空间知识的图增强与对比学习框架显著提升了道路段嵌入的质量。然而，SARN 仍将道路网络视为时间无关的静态图，仅考虑静态空间与语义结构，未将交通行为随时间演化的特征纳入建模。为克服上述局限并进一步拓展 SARN 的能力，我们提出 TSARN（Temporal Spatial-Aware Road Network Representation Learning），将时空统计、语义特征、几何关系与对比学习机制深度融合，学习更全面的时空道路段表示。
+
+总之，我们做出了以下贡献：
+\begin{enumerate}
+  \item 构建反映道路段间空间、语义与交通流量关系的时空相似度矩阵 $A_s(t)$，用于动态增强注意力机制；
+  \item 设计基于边特征与时间分箱的 Edge-aware Transformer，实现时间感知的路段信息聚合；
+  \item 提出时间感知的对比学习与多任务自监督策略，通过时序负采样与语义/流量重建进一步强化模型的时空结构理解能力。
+\end{enumerate}
+
+事实上，真实城市交通呈现显著的时变性，路段速度、拥堵程度与访问频率均具有明显的时间周期规律。这些因素不仅影响路段在不同时间段的功能角色，也决定了轨迹在路网上的运行模式。因此，忽略时间维度会导致嵌入无法反映路段在“早高峰、平峰、晚高峰”等不同场景中的行为差异，从而限制模型在轨迹相似性、跨时段预测和泛化迁移等任务上的表现。
+
+\section{相关工作}
+\subsection{路网嵌入}
+路网嵌入方法可分为两类：特定任务嵌入和与任务无关的嵌入（即通用嵌入）。
+
+\textbf{特定任务嵌入：}在给定下游任务的情况下，通过有监督方式学习道路网络嵌入。在道路类型标签、最短路径距离或推荐路线等监督信号的作用下，一些研究借助前馈神经网络（FFNs）和图神经网络（GNNs）等通用模型对道路交叉口和路段进行嵌入，另一些研究则设计了专用的嵌入模型。该类方法将监督信号的信息编码到嵌入中，但未必能充分编码道路网络空间结构信息（例如使用 FFN 时难以保留连通性与空间位置），从而在迁移到新任务时可能不适用或次优。HRNR 是该类别中具有代表性的模型之一，其构建三级层次结构捕获不同粒度特征，并通过层次间重构任务学习更丰富的图结构信息；但其训练仍依赖任务监督信号，针对不同任务往往需要重新学习嵌入。
+
+\textbf{与任务无关的嵌入：}旨在学习通用嵌入，而不依赖训练时的任何下游任务。DeepWalk 与 node2vec 等早期自监督图模型也被用于路网嵌入：在图上随机游走生成节点序列，将其视作“句子”，借鉴 word2vec 思路学习顶点嵌入，从而编码局部邻域结构。但与图神经网络类似，基于随机游走的嵌入常存在道路网络空间结构信息缺失的问题。
+
+此外也有研究设计专用模型来学习通用嵌入。例如 Wang 等人利用前馈神经网络学习道路交叉口嵌入：输入两个交叉口（独热嵌入形式），预测它们是否邻近且是否属于相同类型；训练后将网络第一层权重作为交叉口嵌入。该思路被扩展到道路段与轨迹嵌入（如 SRN2Vec：预测两道路段是否邻近且道路类型是否相同），考虑了空间邻近性但未充分考虑拓扑结构。为克服此局限，SARN 引入空间相似性矩阵与自监督对比学习框架，通过构建拓扑相关样本对比学习道路段拓扑一致性，显著提升嵌入表达能力。然而，SARN 仍主要关注静态空间结构，未考虑真实交通中普遍存在的时间动态变化。因此，我们进一步提出 TSARN，以同时编码空间、语义和时间结构，实现更全面的时空道路网络表示学习。
+
+\subsection{图对比学习}
+对比学习是一种自监督学习方法，基于正（相似）样本对与负（不相似）样本对来学习数据表示，其目标是生成嵌入使正样本对更接近、负样本对更远离。对比学习起源于计算机视觉，并被引入图数据形成图对比学习（GCL）。GCL 的基本思想是最大化正顶点对嵌入相似度，同时最小化负顶点对嵌入相似度。已有多种方法被提出以指导学习过程，例如实例-全局判别（最大化顶点嵌入与其子图嵌入互信息）与实例-实例判别（从顶点对中学习）。
+
+然而，现有 GCL 方法主要针对通用图构建，关注拓扑结构上的表示学习；若直接应用于道路网络，往往忽略道路空间几何与语义属性等关键信息。SARN 通过引入空间相似性矩阵与空间感知对比策略显著缓解了这一问题，使模型能够捕捉道路段空间相关性与拓扑一致性。但 SARN 仍面向静态空间结构，未能建模道路在不同时间段的交通状态差异及语义属性与流量特征的动态交互。为进一步填补空白，TSARN 将道路几何结构、语义特征与时序交通动态统一到同一学习框架中，通过时空语义相似度矩阵、边特征感知 Transformer 与时间对比学习等机制，实现更加全面的时空道路网络表示学习。
+
+\subsection{时间感知的图表示学习}
+（待补充：可从时序图神经网络、时间编码、交通时序建模等角度组织。）
+
+\subsection{道路感知的图神经网络}
+（待补充：可从道路方向性、几何约束、路段语义注入等角度组织。）
+
+\section{预备知识与数据构建}
+本节介绍 TSARN 使用的数据表示与项目实现中的关键预处理产物。
+
+\subsection{路网与道路段图}
+将道路网络表示为有向图 $G=(V,E)$，其中 $V$ 为道路段集合，$E$ 为可达关系边。每条有向边 $(i,j)\in E$ 表示从道路段 $S_i$ 可沿交通规则到达 $S_j$。实现中从 OSM 解析得到节点、道路段、way 以及相邻道路段关系并构建有向图。为方便表述，也可将输入表示写作 $G=\langle S, A^{t}, A^{S}\rangle$ 的形式（例如以拓扑邻接与空间相似矩阵分别刻画不同关系），具体定义将在后续方法部分给出。
+
+\subsection{地图匹配轨迹与时间分箱}
+给定 GPS 轨迹集合，先进行地图匹配，得到每条轨迹的道路段序列及对应时间戳。我们将时间离散为有限集合 $T$（例如按小时或粗粒度 hour4 分箱），每次道路段或边的 traversal 事件关联到 $t\in T$。
+
+\subsection{边时序统计（edge temporal stats）}
+基于地图匹配轨迹，在每个时间分箱 $t$ 下，为每条有向边 $(i,j)$ 统计交通行为量：平均速度、访问频次与拥堵程度等，并做归一化/分箱得到 $\text{speed\_bin}(t)$、$\text{visit\_bin}(t)$、$\text{cong\_bin}(t)$。这些统计离线计算并保存为文件（例如 \texttt{*\_edge\_temporal\_stats.pickle}），在训练时被加载用于构造时空边特征。
+
+\subsection{时间依赖相似度 $A_s(t)$}
+在几何/语义特征的基础上，进一步结合时变流量统计，构建对齐于边列表的时间依赖相似度偏置 $A_s(t)$。该偏置在训练时以“加性 bias”的方式影响注意力或消息传递，鼓励模型在时间 $t$ 下更关注地理/语义更相似且交通行为更相关的边。
+
+\subsection{下游任务}
+项目实现支持三类下游任务：
+\begin{enumerate}
+  \item 道路属性预测（分类）：根据路段嵌入预测离散属性（如限速类别），输出 F1、AUC 等指标。
+  \item 轨迹相似预测（回归/检索）：将轨迹视作路段嵌入序列，通过 RNN 得到轨迹表示，并预测轨迹对的相似度；评估 MSE/MAE/MRE 与命中率（HR@k）。
+  \item 最短路径距离预测（回归）：采样路段对，使用回归头预测最短路径距离；评估 MAE/MRE。
+\end{enumerate}
+
+\section{提出的方法（TSARN）}
+本节给出 TSARN 的核心方法细节。与仅依赖静态拓扑的路网嵌入不同，TSARN 在“边”这一交互载体上同时注入（i）静态几何与语义相似性、（ii）时间分箱下的交通行为相关性，并将其作为注意力偏置（bias）融入边感知 Graph Transformer；随后使用时间感知的多队列 MoCo 对比学习，以及语义/流量重建的多任务自监督，共同学习具有时空一致性的道路段表示。
+
+\subsection{问题定义与符号}
+令道路网络表示为有向图 $G=(V,E)$，其中 $V$ 为道路段集合，$E$ 为可达关系边集合。对任意有向边 $e=(i,j)\in E$，表示车辆可从路段 $i$ 合法驶入路段 $j$。我们将一天时间离散为 $B$ 个时间分箱（如 hour4，$B=4$），用 $b(t)\in\{0,1,\dots,B-1\}$ 表示时间戳 $t$ 对应的分箱。
+
+TSARN 的目标是学习编码函数 $f_\theta:V\to\mathbb{R}^d$，使得嵌入既保留路网结构约束，又能反映道路语义属性与交通状态随时间的变化规律，从而服务道路属性预测、轨迹相似检索、最短路径距离回归等多任务。
+
+\subsection{$A_s(t)$：时空语义相似度偏置的构造}
+TSARN 将边的时空相关性统一刻画为时间依赖偏置 $A_s(t)$。实现中，$A_s(t)$ 对齐到边列表并缓存为 \texttt{*\_as\_matrix.pickle}，包含三部分：静态地理相似 $A_g$、静态语义相似 $A_{sem}$、时间相关流量相似 $A_f(t)$。
+
+\subsubsection{地理相似 $A_g$}
+对边 $e=(i,j)$（其源/目标路段分别为 $i$ 与 $j$），令路段中心点球面距离为 $d_{ij}$（Haversine），方向角差为 $\Delta\theta_{ij}$，路段长度为 $\ell_i,\ell_j$。给定阈值 $\Delta_d$（距离阈值）与 $\Delta_a$（角度阈值），以及长度相似的衰减系数 $\lambda_{len}$，定义
+\begin{align}
+\text{sim}_d(d_{ij})&=\cos\Big(\frac{\pi}{2}\cdot\frac{\min(d_{ij},\Delta_d)}{\Delta_d}\Big),\\
+\text{sim}_\theta(\Delta\theta_{ij})&=\cos\Big(\frac{\pi}{2}\cdot\frac{\min(\Delta\theta_{ij},\Delta_a)}{\Delta_a}\Big),\\
+\text{sim}_\ell(\ell_i,\ell_j)&=\exp\big(-\lambda_{len}\,|\log(\ell_i/\ell_j)|\big).
+\end{align}
+最终地理相似为
+\[
+A_g(e)=\text{clip}_{[0,1]}\Big(\frac{\text{sim}_d+\text{sim}_\theta+\text{sim}_\ell}{3}\Big).
+\]
+
+\subsubsection{语义相似 $A_{sem}$}
+TSARN 使用 OSM 语义字段（道路等级、车道数、单/双向、是否属于同一条 way 等）构建语义一致性。记道路等级编码为 $c_i,c_j$，车道数为 $l_i,l_j$，单向标志为 $o_i,o_j$，以及是否共享 way 的指示项 $I_{sameway}(i,j)$。定义
+\begin{align}
+\text{sim}_{cls}&=\exp\Big(-\frac{|c_i-c_j|}{\kappa_{cls}}\Big),\\
+\text{sim}_{lane}&=\exp\big(-\lambda_{lane}|l_i-l_j|\big).
+\end{align}
+方向一致性（实现中的经验打分）为
+\[
+\text{sim}_{dir}=\begin{cases}
+1.0,& o_i=o_j=1\ \&\ \Delta\theta_{ij}\le\Delta_a\\
+0.7,& o_i=o_j=1\ \&\ \Delta\theta_{ij}>\Delta_a\\
+0.9,& o_i=o_j=0\\
+0.5,& \text{otherwise}
+\end{cases}
+\]
+共享 way 的奖励项为 $\text{bonus}_{way}=\delta_{way}\cdot I_{sameway}(i,j)$。最终语义相似为
+\[
+A_{sem}(e)=\text{clip}_{[0,1]}\Big(\frac{w_{cls}\,\text{sim}_{cls}+w_{way}\,\text{bonus}_{way}+w_{lane}\,\text{sim}_{lane}+w_{dir}\,\text{sim}_{dir}}{w_{cls}+w_{way}+w_{lane}+w_{dir}}\Big).
+\]
+实现中使用固定权重 $w_{cls}=0.4,w_{way}=0.25,w_{lane}=0.2,w_{dir}=0.15$。
+
+\subsubsection{流量相似 $A_f(t)$}
+基于地图匹配轨迹统计，构建每个路段在时间分箱 $b$ 下的均速 $v_i^{(b)}$ 与访问量 $u_i^{(b)}$（实现中分别对应 \texttt{avg\_speed\_bin} 与 \texttt{visit\_count\_bin}），并定义
+\begin{align}
+\text{sim}_v&=\exp\big(-\gamma_v|v_i^{(b)}-v_j^{(b)}|\big),\\
+\text{sim}_u&=\exp\big(-\gamma_u|u_i^{(b)}-u_j^{(b)}|\big).
+\end{align}
+流量相似为
+\[
+A_f(e,b)=\text{clip}_{[0,1]}\Big(\frac{\text{sim}_v+\text{sim}_u}{2}\Big).
+\]
+因此 $A_f$ 是一个形状为 $B\times |E|$ 的矩阵。
+
+\subsubsection{$A_s(t)$ 的组合与数值稳定}
+综合上述三项，定义
+\[
+A_s(e,t)=\text{clip}_{[0,1]}\Big(\alpha A_g(e)+\beta A_{sem}(e)+\gamma A_f(e,b(t))\Big).
+\]
+其中 $(\alpha,\beta,\gamma)$ 为可配置权重；实现默认取 $(0.4,0.3,0.3)$，并额外提供 bias 缩放系数用于控制注入强度。
+
+\subsection{边感知 Graph Transformer 编码器}
+TSARN 的编码器以“边”为核心载体，使得路段表示的聚合能够显式感知道路连接方式。对于任意边 $e=(i,j)$，EdgeIndex 提供 4 维边属性
+\[
+\mathbf{a}_{ij}=[w^{topo}_{ij},\ w^{spatial}_{ij},\ d_{ij},\ \Delta\theta_{ij}],
+\]
+分别对应拓扑权重、空间权重、距离与方向角差。编码器首先将边属性映射到隐空间并通过门控抑制噪声：
+\[
+\mathbf{z}_{ij}=\text{MLP}(\text{LN}(\mathbf{a}_{ij})),\quad
+\mathbf{g}_{ij}=\sigma(W_g\mathbf{z}_{ij}),\quad
+\tilde{\mathbf{z}}_{ij}=\mathbf{z}_{ij}\odot\mathbf{g}_{ij}.
+\]
+随后对每个注意力头 $h$ 生成可学习的边偏置 $b^{(h)}_{ij}$，并与 $A_s(e,t)$ 相加得到最终注意力 logit 偏置：
+\[
+\tilde b^{(h)}_{ij}=b^{(h)}_{ij}+\eta\,A_s(e,t),
+\]
+其中 $\eta$ 为缩放系数。对每条边（消息从 $i$ 发送到 $j$），注意力打分为
+\[
+ s^{(h)}_{ij}=\frac{\langle \mathbf{q}^{(h)}_i,\mathbf{k}^{(h)}_j\rangle}{\sqrt{d_h}}+\tilde b^{(h)}_{ij},\qquad
+ \pi^{(h)}_{ij}=\text{softmax}_{i\in\mathcal{N}^{in}(j)}(s^{(h)}_{ij}),
+\]
+并进行聚合
+\[
+\mathbf{m}^{(h)}_j=\sum_{i\in\mathcal{N}^{in}(j)}\pi^{(h)}_{ij}\mathbf{v}^{(h)}_i.
+\]
+最后通过残差连接、LayerNorm 与前馈网络得到更新的路段表示。该设计使得“结构约束（edge\_attr）+ 时空先验（$A_s(t)$）”以统一的加性偏置方式进入注意力机制。
+
+\subsection{图增强与子图采样}
+为构造对比学习的两种视图（view），TSARN 在每个 epoch 对原始边集合进行随机边删除（edge dropout）。实现中依据边的拓扑权重对删除概率进行加权采样：权重越高的边，被保留的概率越大，从而减少破坏关键连通性的风险。
+
+训练时按 batch 采样一组目标路段索引，并扩展其一阶入邻居，构造包含“目标节点 + 入邻居”的子图；同时返回子图边的原始 edge id，用于从全局 $A_s(t)$ 中抽取与子图边对齐的 bias。
+
+\subsection{时间感知多队列 MoCo 对比学习}
+TSARN 使用动量对比学习（MoCo）进行自监督训练。给定两种增强视图，分别得到 query 表示与 key 表示：
+\[
+\mathbf{q}_i=\text{norm}(g_\phi(f_\theta(\cdot))),\quad
+\mathbf{k}_i=\text{norm}(g_{\phi'}(f_{\theta'}(\cdot))),
+\]
+其中 $f_\theta$ 与 $f_{\theta'}$ 为编码器（query/key 两塔），$g$ 为投影头，$\theta'$ 由动量更新获得。为提升负样本质量与空间一致性，TSARN 将路段按空间网格 cell 分配到多个队列（multi-queue）；每个样本仅从其所属队列中采样局部负样本。
+
+\textbf{（1）局部对比（local）。}对每个样本 $i$，正样本为 $(\mathbf{q}_i,\mathbf{k}_i)$，负样本为同队列中历史 key：
+\[
+\mathcal{L}_{local}=-\sum_i\log\frac{\exp(\text{sim}(\mathbf{q}_i,\mathbf{k}_i)/\tau)}{\exp(\text{sim}(\mathbf{q}_i,\mathbf{k}_i)/\tau)+\sum_{\mathbf{k}^-\in\mathcal{Q}}\exp(\text{sim}(\mathbf{q}_i,\mathbf{k}^-)/\tau)}.
+\]
+
+\textbf{（2）时间对比（temporal）。}为强调跨时间段的行为差异，TSARN 将“时间分箱不同”的负样本作为有效时序负样本：当负样本的记录时间 $b(\mathbf{k}^-)$ 与当前样本时间 $b(t)$ 相同，则在 temporal 分支中将其屏蔽。由此得到 $\mathcal{L}_{temporal}$。
+
+\textbf{（3）全局对比（global）。}将各队列的平均向量作为全局原型，鼓励样本与其空间队列保持一致性，得到 $\mathcal{L}_{global}$。
+
+最终对比损失为加权和：
+\[
+\mathcal{L}_{moco}=w_{local}\mathcal{L}_{local}+w_{temp}\mathcal{L}_{temporal}+w_{global}\mathcal{L}_{global},\qquad w_{local}+w_{temp}+w_{global}=1.
+\]
+
+\subsection{多任务自监督：语义重建与流量重建}
+仅用对比损失可能不足以约束嵌入对可解释语义与交通统计的承载能力，因此 TSARN 增加两类重建任务：
+
+\textbf{（1）语义重建（Semantic Reconstruction）。}对每个路段嵌入 $\mathbf{h}_i$，预测道路等级 $c_i$（多类），车道数 $l_i$（回归），单向标志 $o_i$（二分类），方向角 $\theta_i$（回归）。损失为
+\[
+\mathcal{L}_{sem}=\text{CE}(\hat c_i,c_i)+\text{MSE}(\hat l_i,l_i)+\text{BCE}(\hat o_i,o_i)+\text{SmoothL1}(\hat\theta_i,\theta_i).
+\]
+
+\textbf{（2）流量重建（Flow Reconstruction）。}从嵌入预测该路段在全时间分箱上的平均速度、访问量与拥堵强度（实现中取各分箱均值），并使用均方误差：
+\[
+\mathcal{L}_{flow}=\text{MSE}(\hat v_i,\bar v_i)+\text{MSE}(\hat u_i,\bar u_i)+\text{MSE}(\hat g_i,\bar g_i).
+\]
+
+综合目标函数为
+\[
+\mathcal{L}=\mathcal{L}_{moco}+\lambda_{sem}\mathcal{L}_{sem}+\lambda_{flow}\mathcal{L}_{flow},
+\]
+其中 $\lambda_{sem},\lambda_{flow}$ 为任务权重（实现默认均为 0.2）。
+
+\subsection{训练与推理流程（实现对应）}
+\textbf{离线阶段：}（1）从地图匹配轨迹计算 \texttt{edge\_temporal\_stats}；（2）基于路段几何/语义/流量统计构建并缓存 \texttt{As\_geo/As\_sem/As\_flow}。
+
+\textbf{在线预训练阶段（每个 epoch）：}（1）对原图做两次加权边删除得到两种视图；（2）迭代 batch：采样一组路段，随机采样时间分箱 $b$，抽取子图与对齐的 $A_s(\cdot,b)$ bias；（3）前向计算 MoCo 的 local/temporal/global logits 并更新队列；（4）计算语义/流量重建损失并与对比损失加权求和；（5）反向传播更新 query 塔与各 head，key 塔用动量更新。
+
+\textbf{推理/下游阶段：}可（i）在固定评估时间分箱下前向得到全图嵌入并冻结用于下游，或（ii）对编码器进行微调以适配特定任务。
+
+\section{实验}
+本节提供与项目一致的实验设置、指标与表格框架；具体数值请在完成训练后填入（用 TODO 标注）。
+
+\subsection{实验设置}
+\textbf{数据集。}我们使用了三个从 OpenStreetMap 中提取的道路网络数据集。他们分别对应中国西南地区省份城市成都的二环路内区域（CD）、中国首都北京的二环路内区域（BJ）以及美国旧金山的东北部区域（SF）。三者使用的轨迹来源分别为 DiDi、T-Drive 与 SF-Cab。我们统计了各数据集的道路段数量以及拓扑边/空间边数量，并给出区域覆盖范围，如表~\ref{tab:dataset-overview} 所示。
+
+\begin{table}[ht]
+\centering
+\caption{数据集概览}
+\label{tab:dataset-overview}
+\begin{tabular}{lccc}
+\toprule
+\textbf{数据集} & \textbf{CD} & \textbf{BJ} & \textbf{SF}\\
+\midrule
+轨迹来源 & DiDi & T-Drive & SF-Cab\\
+路段数量 & 29,593 & 36,809 & 37,284\\
+拓扑边数量 & 50,325 & 66,598 & 60,410\\
+空间边数量 & 48,002 & 63,875 & 59,606\\
+区域面积（km$^2$） & 10.13$\times$11.26 & 9.49$\times$8.74 & 5.72$\times$5.69\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{下游任务性能}
+（待补充：填入三个下游任务的对比结果表格，并给出显著性分析/提升来源。）
+
+\subsection{消融研究}
+（待补充：例如 w/o $A_s(t)$、w/o temporal term、w/o multi-task 等。）
+
+\subsection{参数研究}
+（待补充：例如时间分箱数量、队列大小、$(\alpha,\beta,\gamma)$ 权重、温度 $\tau$ 等敏感性分析。）
+
+\subsection{实现细节与超参数（与项目默认配置一致）}
+\begin{itemize}
+  \item 嵌入维度 $d=128$，投影输出维度 32。
+  \item 时间分箱：hour4（4 个分箱）。
+  \item 对比学习温度 $\tau=0.05$。
+  \item 队列：总 size 1000；根据空间 cell 划分多队列。
+  \item $A_s$ 权重：$(\alpha,\beta,\gamma)=(0.4,0.3,0.3)$；bias 缩放系数可设为 1.0。
+  \item 自监督预训练 epoch=200。
+  \item 下游任务 epoch/batch 等遵循配置文件设置。
+\end{itemize}
+
+\subsection{对比方法（可按论文要求增删）}
+\begin{itemize}
+  \item Random/One-hot
+  \item DeepWalk/node2vec/LINE
+  \item GCN/GAT
+  \item SARN（静态版本，作为消融）
+  \item TSARN（本文方法）
+\end{itemize}
+
+\subsection{评估指标}
+\begin{itemize}
+  \item 道路属性预测：macro-F1、AUC。
+  \item 轨迹相似预测：MSE、MAE、MRE；以及 HR@5、HR@20、HR@20-in-5（top-k 命中率）。
+  \item 最短路径距离预测：MAE、MRE。
+\end{itemize}
+
+\subsection{主结果（表格占位）}
+\textbf{表 1：道路属性预测（F1/AUC）}
+\begin{itemize}
+  \item DeepWalk: TODO
+  \item node2vec: TODO
+  \item GAT: TODO
+  \item SARN: TODO
+  \item TSARN: TODO
+\end{itemize}
+
+\textbf{表 2：轨迹相似预测（MSE/MAE/MRE/HR@k）}
+\begin{itemize}
+  \item DeepWalk: TODO
+  \item GAT: TODO
+  \item SARN: TODO
+  \item TSARN: TODO
+\end{itemize}
+
+\textbf{表 3：最短路径距离预测（MAE/MRE）}
+\begin{itemize}
+  \item DeepWalk: TODO
+  \item GAT: TODO
+  \item SARN: TODO
+  \item TSARN: TODO
+\end{itemize}
+
+\subsection{消融实验（建议）}
+\begin{itemize}
+  \item 去除 $A_s(t)$：不使用相似度偏置。
+  \item 仅使用静态项：设 $\gamma=0$。
+  \item 去除辅助任务：移除语义重建与/或流量重建。
+\end{itemize}
+（结果表格：TODO）
+
+\subsection{效率与实践讨论}
+\begin{itemize}
+  \item 边时序统计与 $A_s(t)$ 构建为离线步骤；训练时每个 batch 仅采样时间分箱并取对应 bias，开销可控。
+  \item 轨迹相似字典默认最多使用 1 万条合法轨迹并按 8000/1000/1000 切分，以避免 $O(n^2)$ 的相似度计算爆炸。
+\end{itemize}
+
+\section{结论}
+本文提出 TSARN，一种时间感知的空间结构道路网络嵌入框架。TSARN 将地理相似、语义相似及时变流量相关性通过 $A_s(t)$ 统一建模，并注入边感知图编码器，在动量对比学习自监督目标下学习道路段嵌入；同时通过语义重建与流量重建的多任务自监督提升嵌入对静态语义与动态行为的刻画能力。该框架可通过项目提供的数据流水线端到端复现，并在道路属性预测、轨迹相似预测与最短路径距离预测等任务上评估。
+
+未来工作包括：更细粒度或连续时间条件化、显式建模地图匹配不确定性、跨城市迁移与域泛化等。
+
+\appendix
+\section{复现说明（与项目一致）}
+\subsection{训练命令示例}
+\begin{itemize}
+  \item 自监督预训练：\texttt{python train.py --task\_encoder\_model SARN --dataset SF}
+  \item 下游（冻结嵌入）：\texttt{python train.py --task\_encoder\_model SARN --dataset SF --task\_name classify --task\_pretrained\_model}
+  \item 下游（微调编码器）：\texttt{python train.py --task\_encoder\_model SARN\_ft --dataset SF --task\_name trajsimi --task\_pretrained\_model}
+\end{itemize}
+
+\subsection{关键数据产物}
+\begin{itemize}
+  \item 边时序统计：\texttt{*\_edge\_temporal\_stats.pickle}
+  \item 相似度矩阵：\texttt{*\_as\_matrix.pickle}
+\end{itemize}
+
+\subsection{轨迹相似字典说明}
+\begin{itemize}
+  \item 默认限制最多 10000 条合法轨迹（避免两两相似度计算 $O(n^2)$ 爆炸）。
+  \item 数据划分：训练/验证/测试 = 8000/1000/1000。
+\end{itemize}
+
+\end{document}

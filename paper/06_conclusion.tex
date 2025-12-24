@@ -1,0 +1,8 @@
+\section{Conclusion}
+\label{sec:conclusion}
+
+We proposed TSARN, a time-aware spatial structure-aware road network embedding framework trained with graph contrastive learning. TSARN explicitly models geographic similarity, semantic similarity, and temporal flow correlation via a time-dependent similarity bias $A_s(t)$, and injects this bias into an edge-aware graph transformer encoder. In addition to contrastive learning, TSARN employs multi-task self-supervision to reconstruct road semantics and traffic flow signals from embeddings.
+
+Experiments on real-world road networks demonstrate that TSARN learns discriminative and robust road segment embeddings and improves downstream performance on road property prediction, trajectory similarity prediction, and shortest-path distance prediction.
+
+Future work includes modeling finer-grained temporal dynamics (e.g., continuous-time conditioning), incorporating uncertainty from map matching, and extending TSARN to multi-city transfer and cross-domain generalization.

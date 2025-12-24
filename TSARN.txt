@@ -1,0 +1,46 @@
+必要补强（把工程改动升级为能发表的“时空 SARN”）
+
+既然你倾向时空版 SARN，下面给出明确的方法增强点（可直接写成方法贡献），从最重要到次要排序 — 每项我都说明“为什么能成为贡献”以及“如何实现 / 测试”。
+
+必做项（必须至少包含一项核心新贡献 + 若干配套验证）
+A. 将 SARN 扩展为 Time-aware Spatial Similarity Matrix As(t)（核心贡献1）
+
+思想：把 As 从静态矩阵改为随时间分片（time-bin）变化的 As(t)。道路的相似度不仅取决于空间/角度，还受时间（高峰/低谷、事件）影响。例如早高峰时双向主路和辅路的语义关系会变（可达性/流量不同）。
+
+实现细节:
+
+在 osm_loader.py 为每条边保留历史流量/速度统计（若无可用可用公开交通流或用轨迹数据估算），或者简化为“time-of-day embedding”（分 24 个 hour-bin 或 6 个时间段）。
+
+As(t) 中的 distance term 可以加权：As_t = w_space * As_space + w_time * As_time，As_time 可用 roads' typical speed/flow similarity或同一时间窗口共同出现的轨迹频率。
+
+在 negative sampling 中引入时空格子 —— grid cell + time bin 队列（queues keyed by (cell, time_bin)），local negative 从同 cell 同 time bin，global 从其他 cells 或不同时段。
+
+为什么是贡献：SARN 原文明确声明“时序因素超出他们范围”。把时间纳入 As 与采样策略，直接扩展 SARN 的建模范畴，且能带来对真实轨迹（有强时序性的出租车/ride-hailing 数据）更好的泛化。
+
+B. Edge-aware Attention（核心贡献2，可与 A 联合）
+
+思想：在 Transformer 注意力中加入边方向偏置与可学习路级权重（不是简单把 edge_attr 当作 edge_dim 传入），形成 attn(i,j) = softmax( (Q_i·K_j + φ(edge_attr_ij) + bias_time_t) / sqrt(d) )，其中 φ() 是可学习的 MLP，将 edge_attr 映射为 scalar bias 或向量（用于 multi-head）。
+
+实现细节:
+
+在 TransformerConv 的 attention score 上显式加上 edge_bias = wᵀ · MLP(edge_attr)（可为每 head 单独参数）。
+
+如果采用相对方向编码：用 sin/cos 周期编码 Δθ，然后 MLP 映射到 attention bias。
+
+为什么是贡献：把 edge_attr 映射成 attention bias（而不仅是 edge_dim）能显式控制注意力权重，提出新的 attention 公式即可作为方法贡献。
+
+C. 时空负采样与多任务自监督目标（核心贡献3）
+
+思想：除了 SARN 的 local/global loss，引入：
+
+Temporal contrastive loss：正样本为同位置信息在不同时间窗口下的一致性（例如同路段早晚是否应保持某些相似性）；或把 time-augmented positives 与 spatial positives 结合。
+
+Masked Segment Reconstruction（MSR）：随机 mask 边的方向/length/type，模型要重建，作为辅助任务。
+
+Edge perturbation robustness loss：对被扰动（加噪/删边）后的 embedding 做对比，增强鲁棒性。
+
+实现细节：
+
+在损失里加入 L_total = λ_local L_local + λ_global L_global + λ_temp L_temp + λ_msr L_msr + λ_pert L_pert。你已经把 local 权重提到 0.6，可把临时的 λ_temp 设为 0.2，msr/pert 各 0.1（调参）。
+
+为什么是贡献：这把单一对比学习扩展为“时空+多任务协同”范式，是很容易写成 paper 的方法学创新。

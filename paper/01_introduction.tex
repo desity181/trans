@@ -1,0 +1,20 @@
+\section{Introduction}
+\label{sec:introduction}
+
+Road networks are the backbone of modern transportation systems. Learning vector representations (embeddings) for road segments enables a variety of downstream tasks, including road attribute prediction, trajectory analytics, route planning, and mobility pattern understanding. The key challenge is to learn embeddings that preserve (i) the spatial/topological structure of the road network, (ii) semantic attributes describing road functionalities (e.g., road class, lane count, one-way), and (iii) the time-varying traffic behavior that reflects real-world usage.
+
+Most existing road network embedding methods treat road graphs as static. However, road traffic is inherently dynamic: the same road segment can exhibit substantially different speed, flow, and congestion across time-of-day or day-of-week. Ignoring temporal behavior can lead to embeddings that generalize poorly when traffic patterns shift (e.g., peak vs.\ off-peak), which in turn limits their effectiveness on time-sensitive downstream tasks.
+
+To address this gap, we propose \textbf{TSARN}, a \emph{T}ime-aware extension of spatial structure-aware road network embedding via graph contrastive learning. TSARN leverages map-matched trajectories to extract time-dependent edge statistics (e.g., average speed, visit count, congestion) and builds a time-conditioned similarity bias $A_s(t)$ that combines geographic similarity, semantic similarity, and temporal flow correlation. We inject $A_s(t)$ into an edge-aware graph transformer encoder and optimize segment embeddings with a momentum-contrast objective. Additionally, TSARN employs multi-task self-supervision by reconstructing road semantics and flow signals from embeddings.
+
+\paragraph{Contributions.}
+This work makes the following contributions:
+\begin{itemize}
+    \item \textbf{Time-aware road embedding framework.} We propose TSARN, which jointly models static road structure/semantics and time-varying traffic behavior for road segment embedding learning.
+    \item \textbf{Time-dependent similarity bias.} We introduce $A_s(t)$ that unifies geographic, semantic, and flow-based similarity and serves as an explicit inductive bias for time-aware message passing.
+    \item \textbf{Contrastive learning with auxiliary self-supervision.} We combine momentum contrast on augmented road graphs with semantic and flow reconstruction tasks to improve embedding quality and robustness.
+    \item \textbf{Practical pipeline and evaluation.} We provide an end-to-end implementation that constructs temporal edge statistics and similarity matrices from map-matched trajectories, and evaluate on multiple downstream tasks.
+\end{itemize}
+
+\paragraph{Organization.}
+\Cref{sec:related_work} reviews related work. \Cref{sec:preliminaries} introduces preliminaries and problem setup. \Cref{sec:method} details TSARN. \Cref{sec:experiments} presents experiments and analyses. \Cref{sec:conclusion} concludes the paper.
